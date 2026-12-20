@@ -25,22 +25,31 @@ def save_seen(seen: set[str]) -> None:
 def send_discord_webhook(games: list[dict]) -> None:
     if not WEBHOOK_URL:
         raise RuntimeError("Falta DISCORD_WEBHOOK_URL en el entorno.")
-    for i in range(0, len(games), 10):
-        chunk = games[i : i + 10]
-        payload = {
-            "content": f"Juegos gratis ({GAMERPOWER_SITE_URL})",
-            "embeds": [
-                {
-                    "title": g["title"],
-                    "url": g["url"],
-                    "description": g["info"],
-                    "footer": {"text": g["source"]},
-                }
-                for g in chunk
-            ],
+    
+    # Agrupamos todos los juegos en un único embed con fields
+    fields = [
+        {
+            "name": f"{idx}. [{g['title']}]({g['url']})",
+            "value": f"{g['info']}\n* {g['source']}",
+            "inline": False
         }
-        resp = requests.post(WEBHOOK_URL, json=payload, timeout=15)
-        resp.raise_for_status()
+        for idx, g in enumerate(games, 1)
+    ]
+    
+    payload = {
+        "content": f"Juegos gratis ({GAMERPOWER_SITE_URL})",
+        "embeds": [
+            {
+                "title": "🎁 Juegos Gratis Disponibles (GamerPower)",
+                "description": f"Se encontraron {len(games)} juegos gratuitos temporales:",
+                "color": 3447003,  # Color azul Discord
+                "fields": fields,
+                "footer": {"text": f"GamerPower • {len(games)} regalos en total"}
+            }
+        ],
+    }
+    resp = requests.post(WEBHOOK_URL, json=payload, timeout=15)
+    resp.raise_for_status()
 
 
 def main() -> None:
