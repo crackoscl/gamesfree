@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+import time
 import requests
 
 GAMERPOWER_GIVEAWAYS_URL = "https://www.gamerpower.com/api/giveaways"
@@ -19,24 +21,46 @@ BROWSER_HEADERS = {
 }
 
 
-def resolve_claim_url(url: str) -> str:
-    try:
-        response = requests.get(
-            url,
-            headers=BROWSER_HEADERS,
-            allow_redirects=True,
-            stream=True,
-            timeout=15,
-        )
-    except requests.RequestException:
-        return url
-    try:
-        return response.url if response.history else url
-    finally:
-        response.close()
+def resolve_claim_url(url: str, max_retries: int = 2) -> str:
+    for attempt in range(max_retries + 1):
+        try:
+            response = requests.get(
+                url,
+                headers=BROWSER_HEADERS,
+                allow_redirects=True,
+                stream=True,
+                timeout=15,
+            )
+            try:
+                if response.status_code == 429 or response.status_code >= 500:
+                    if attempt < max_retries:
+                        retry_after = response.headers.get("Retry-After")
+                        delay = float(retry_after) if retry_after and retry_after.isdigit() else (attempt + 1)
+                        time.sleep(min(delay, 10))
+                        continue
+                    return url
+                return response.url if response.history else url
+            finally:
+                response.close()
+        except requests.RequestException:
+            if attempt < max_retries:
+                time.sleep(attempt + 1)
+                continue
+            return url
+    return url
 
 
-def fetch_gamerpower_free_games(debug: bool = False) -> list[dict]:
+def _resolve_urls_concurrently(urls: list[str], max_workers: int = 6) -> dict[str, str]:
+    unique_urls = list(dict.fromkeys(urls))
+    if not unique_urls:
+        return {}
+    workers = min(max_workers, len(unique_urls))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        resolved = list(executor.map(resolve_claim_url, unique_urls))
+    return dict(zip(unique_urls, resolved))
+
+
+def fetch_gamerpower_free_games(debug: bool = False, max_workers: int = 6) -> list[dict]:
     response = requests.get(
         GAMERPOWER_GIVEAWAYS_URL,
         params={"type": "game"},
@@ -53,7 +77,7 @@ def fetch_gamerpower_free_games(debug: bool = False) -> list[dict]:
     if not isinstance(giveaways, list):
         raise ValueError("GamerPower devolvió una respuesta JSON inesperada")
 
-    games: list[dict] = []
+    pending: list[tuple[dict, str, str, str, str]] = []
     for giveaway in giveaways:
         if not isinstance(giveaway, dict):
             raise ValueError("GamerPower devolvió un regalo con formato inesperado")
@@ -95,7 +119,24 @@ def fetch_gamerpower_free_games(debug: bool = False) -> list[dict]:
             details.append(f"hasta {end_date}")
 
         source_url = giveaway.get("gamerpower_url") or GAMERPOWER_SITE_URL
-        game_url = resolve_claim_url(claim_url)
+        pending.append((giveaway, store, title, claim_url, source_url))
+
+    resolved_map = _resolve_urls_concurrently(
+        [item[3] for item in pending],
+        max_workers=max_workers,
+    )
+
+    games: list[dict] = []
+    for giveaway, store, title, claim_url, source_url in pending:
+        worth = str(giveaway.get("worth") or "").strip()
+        end_date = str(giveaway.get("end_date") or "").strip()
+        details = ["regalo temporal"]
+        if worth and worth.casefold() != "n/a":
+            details.append(f"valor {worth}")
+        if end_date and end_date.casefold() != "n/a":
+            details.append(f"hasta {end_date}")
+
+        game_url = resolved_map.get(claim_url, claim_url)
         games.append(
             {
                 "source": f"GamerPower ({store})",
