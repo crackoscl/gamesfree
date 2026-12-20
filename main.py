@@ -11,8 +11,11 @@ def load_seen() -> set[str]:
     if not os.path.exists(SEEN_FILE):
         return set()
     with open(SEEN_FILE, "r", encoding="utf-8") as f:
-        return set(json.load(f))
-
+        content = f.read().strip()
+        if not content:
+            return set()
+        data = json.loads(content)
+        return set(str(x) for x in data) if isinstance(data, list) else set()
 
 def save_seen(seen: set[str]) -> None:
     with open(SEEN_FILE, "w", encoding="utf-8") as f:
