@@ -1,6 +1,18 @@
 from concurrent.futures import ThreadPoolExecutor
 import time
+from typing import Any, TypedDict, cast
 import requests
+
+
+class Game(TypedDict):
+    source: str
+    item_id: str
+    title: str
+    url: str
+    is_direct_url: bool
+    source_url: str
+    info: str
+    instructions: object
 
 GAMERPOWER_GIVEAWAYS_URL = "https://www.gamerpower.com/api/giveaways"
 GAMERPOWER_SITE_URL = "https://www.gamerpower.com/"
@@ -60,7 +72,7 @@ def _resolve_urls_concurrently(urls: list[str], max_workers: int = 6) -> dict[st
     return dict(zip(unique_urls, resolved))
 
 
-def fetch_gamerpower_free_games(debug: bool = False, max_workers: int = 6) -> list[dict]:
+def fetch_gamerpower_free_games(debug: bool = False, max_workers: int = 6) -> list[Game]:
     response = requests.get(
         GAMERPOWER_GIVEAWAYS_URL,
         params={"type": "game"},
@@ -73,14 +85,15 @@ def fetch_gamerpower_free_games(debug: bool = False, max_workers: int = 6) -> li
         return []
     response.raise_for_status()
 
-    giveaways = response.json()
+    giveaways: Any = response.json()
     if not isinstance(giveaways, list):
         raise ValueError("GamerPower devolvió una respuesta JSON inesperada")
 
-    pending: list[tuple[dict, str, str, str, str]] = []
-    for giveaway in giveaways:
-        if not isinstance(giveaway, dict):
+    pending: list[tuple[dict[str, Any], str, str, str, str]] = []
+    for raw_giveaway in cast(list[object], giveaways):
+        if not isinstance(raw_giveaway, dict):
             raise ValueError("GamerPower devolvió un regalo con formato inesperado")
+        giveaway = cast(dict[str, Any], raw_giveaway)
         if str(giveaway.get("type", "")).casefold() != "game":
             continue
 
@@ -118,7 +131,12 @@ def fetch_gamerpower_free_games(debug: bool = False, max_workers: int = 6) -> li
         if end_date and end_date.casefold() != "n/a":
             details.append(f"hasta {end_date}")
 
-        source_url = giveaway.get("gamerpower_url") or GAMERPOWER_SITE_URL
+        raw_source_url = giveaway.get("gamerpower_url")
+        source_url = (
+            raw_source_url
+            if isinstance(raw_source_url, str) and raw_source_url
+            else GAMERPOWER_SITE_URL
+        )
         pending.append((giveaway, store, title, claim_url, source_url))
 
     resolved_map = _resolve_urls_concurrently(
@@ -126,7 +144,7 @@ def fetch_gamerpower_free_games(debug: bool = False, max_workers: int = 6) -> li
         max_workers=max_workers,
     )
 
-    games: list[dict] = []
+    games: list[Game] = []
     for giveaway, store, title, claim_url, source_url in pending:
         worth = str(giveaway.get("worth") or "").strip()
         end_date = str(giveaway.get("end_date") or "").strip()

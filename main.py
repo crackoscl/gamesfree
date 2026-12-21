@@ -2,8 +2,9 @@ import json
 import os
 import tempfile
 import time
+from typing import Any, cast
 import requests
-from buscarJuegos import GAMERPOWER_SITE_URL, fetch_gamerpower_free_games
+from buscarJuegos import GAMERPOWER_SITE_URL, Game, fetch_gamerpower_free_games
 
 WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
 SEEN_FILE = "seen.json"
@@ -17,8 +18,10 @@ def load_seen() -> set[str]:
         content = f.read().strip()
         if not content:
             return set()
-        data = json.loads(content)
-        return set(str(x) for x in data) if isinstance(data, list) else set()
+        data: Any = json.loads(content)
+        if not isinstance(data, list):
+            return set()
+        return {str(x) for x in cast(list[object], data)}
 
 
 def save_seen(seen: set[str]) -> None:
@@ -42,7 +45,7 @@ def _truncate(text: str, limit: int) -> str:
     return text[: limit - 1].rstrip() + "…"
 
 
-def _post_with_retry(payload: dict, max_retries: int = 4) -> None:
+def _post_with_retry(payload: dict[str, Any], max_retries: int = 4) -> None:
     for attempt in range(max_retries + 1):
         try:
             resp = requests.post(WEBHOOK_URL, json=payload, timeout=15)
@@ -65,7 +68,7 @@ def _post_with_retry(payload: dict, max_retries: int = 4) -> None:
         return
 
 
-def send_discord_batches(games: list[dict], seen: set[str]) -> int:
+def send_discord_batches(games: list[Game], seen: set[str]) -> int:
     if not WEBHOOK_URL:
         raise RuntimeError("Falta DISCORD_WEBHOOK_URL en el entorno.")
 
@@ -77,34 +80,28 @@ def send_discord_batches(games: list[dict], seen: set[str]) -> int:
         batch_num = (start // BATCH_SIZE) + 1
         total_batches = (total + BATCH_SIZE - 1) // BATCH_SIZE
 
-        fields = []
+        fields: list[dict[str, str | bool]] = []
         for offset, g in enumerate(batch, 1):
             idx = start + offset
             field_name = _truncate(f"{idx}. [{g['title']}]({g['url']})", 256)
             field_value = _truncate(f"{g['info']}\n* {g['source']}", 1024)
             fields.append({"name": field_name, "value": field_value, "inline": False})
 
-        payload = {
-            "content": (
-                f"Juegos gratis ({GAMERPOWER_SITE_URL})"
-                if batch_num == 1
-                else None
-            ),
-            "embeds": [
-                {
-                    "title": _truncate(
-                        f"🎁 Juegos Gratis Disponibles (lote {batch_num}/{total_batches})",
-                        256,
-                    ),
-                    "description": f"Mostrando {len(batch)} de {total} novedades:",
-                    "color": 3447003,
-                    "fields": fields,
-                    "footer": {"text": f"GamerPower • {total} regalos nuevos"},
-                }
-            ],
-        }
-        if payload["content"] is None:
-            del payload["content"]
+        payload: dict[str, Any] = {}
+        if batch_num == 1:
+            payload["content"] = f"Juegos gratis ({GAMERPOWER_SITE_URL})"
+        payload["embeds"] = [
+            {
+                "title": _truncate(
+                    f"🎁 Juegos Gratis Disponibles (lote {batch_num}/{total_batches})",
+                    256,
+                ),
+                "description": f"Mostrando {len(batch)} de {total} novedades:",
+                "color": 3447003,
+                "fields": fields,
+                "footer": {"text": f"GamerPower • {total} regalos nuevos"},
+            }
+        ]
 
         _post_with_retry(payload)
 
