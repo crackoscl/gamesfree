@@ -1,0 +1,52 @@
+name: Limpiar historial de Actions
+
+on:
+  schedule:
+    - cron: "0 4 * * *" # 1 vez al día (04:00 UTC)
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+concurrency:
+  group: limpiar-actions-historial
+  cancel-in-progress: true
+
+jobs:
+  limpiar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Borrar corridas antiguas de discord-juegos.yml
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const keepLatest = 5; // Deja las últimas 5 corridas
+            const workflowFile = "discord-juegos.yml";
+
+            const runs = await github.paginate(
+              github.rest.actions.listWorkflowRuns,
+              {
+                owner,
+                repo,
+                workflow_id: workflowFile,
+                per_page: 100,
+              }
+            );
+
+            // Excluir corridas activas/en curso y conservar las más recientes
+            const finished = runs
+              .filter((r) => r.status === "completed")
+              .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+            const toDelete = finished.slice(keepLatest);
+
+            for (const run of toDelete) {
+              await github.rest.actions.deleteWorkflowRun({
+                owner,
+                repo,
+                run_id: run.id,
+              });
+            }
+
+            core.info(`Eliminadas ${toDelete.length} corridas antiguas de ${workflowFile}.`);
